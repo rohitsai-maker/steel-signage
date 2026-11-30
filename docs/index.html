@@ -62,6 +62,14 @@
   #preview img, #preview video { width:100%; height:100%; object-fit:contain; position:absolute; inset:0; }
   #preview .close { position:absolute; top:14px; right:14px; z-index:2; background:rgba(0,0,0,.6); color:#fff; border:1px solid #444; border-radius:8px; padding:8px 14px; cursor:pointer; font:inherit; }
   .err { color:#fca5a5; }
+.tabs { display:flex; gap:8px; flex-wrap:wrap; margin:0 0 14px; }
+.tabs button { padding:7px 14px; border-radius:20px; border:1px solid var(--line); background:#0e1118; color:var(--text); font:inherit; font-size:13px; cursor:pointer; }
+.tabs button.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+.scr { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:8px 0; }
+.scr input { padding:9px 10px; border-radius:8px; border:1px solid var(--line); background:#0e1118; color:var(--text); font:inherit; width:180px; }
+.chip { display:inline-flex; gap:8px; align-items:center; background:#0e1118; border:1px solid var(--line); border-radius:10px; padding:8px 12px; }
+.chip button { background:none; border:0; color:var(--muted); cursor:pointer; font-size:15px; }
+.tag.s { background:rgba(255,90,31,.18); color:#ffb38f; }
   footer { color:var(--muted); font-size:12px; text-align:center; margin-top:10px; }
 </style>
 </head>
@@ -109,9 +117,23 @@
     <div class="note" id="authNote"></div>
   </div>
 
-  <div class="card">
-    <h2><span>Now playing on the TVs <span class="sub">(in this order)</span></span><button class="copy" id="refresh">↻ Refresh</button></h2>
-    <div class="grid" id="list"><div class="empty">Loading…</div></div>
+  <div class="card" id="screensCard">
+<h2><span>Screens <span class="sub">(different photos &amp; videos on each TV)</span></span></h2>
+<div class="sub" style="font-size:14px">Each TV shows its <b>Screen ID</b> in the top corner for 1 minute after it starts, or while <b>Show Screen IDs</b> is on. Type that ID here with the screen number you want it to be.</div>
+<div id="scrList" class="scr"></div>
+<div class="scr">
+<input id="scrId" maxlength="4" placeholder="Screen ID, e.g. 7F2A" autocomplete="off">
+<input id="scrNo" type="number" min="1" max="20" placeholder="Screen no." style="width:120px">
+<button class="pill primary" id="scrAdd">Save screen</button>
+<button class="pill" id="scrShow">Show Screen IDs on all TVs</button>
+</div>
+<div class="note">Then choose screens by file name: <code>S1_offer.mp4</code> plays only on Screen 1, <code>S2-S3_promo.mp4</code> on Screens 2 and 3. Files without <code>S…_</code> at the start play on every screen, as now. A TV with no screen number plays the every-screen files. Needs the newest TV app; TVs on an older version keep playing every file.</div>
+</div>
+
+<div class="card">
+<h2><span>Now playing on the TVs <span class="sub">(in this order)</span></span><button class="copy" id="refresh">↻ Refresh</button></h2>
+    <div class="tabs" id="tabs" style="display:none"></div>
+<div class="grid" id="list"><div class="empty">Loading…</div></div>
   </div>
 
   <div class="card">
@@ -153,6 +175,13 @@ const OWNER = 'rohitsai-maker', REPO = 'steel-signage', TAG = 'gym-screen';
 const API = `https://api.github.com/repos/${OWNER}/${REPO}`;
 const APK = `https://github.com/${OWNER}/${REPO}/releases/latest/download/SteelSignage-TV.apk`;
 const IMG = ['jpg','jpeg','png','gif','bmp','webp'], VID = ['mp4','m4v','webm','mkv','mov'];
+// Screens: "S1_name.mp4" plays only on Screen 1, "S2-S3_name.mp4" on Screens 2 and 3, no prefix on every screen
+const SRE = /^((?:s\d{1,2}[-+,]?)+)_/i;
+const screensOf = n => { const m = SRE.exec(n); return m ? m[1].match(/\d+/g).map(Number) : null; };
+const baseName = n => n.replace(SRE, '');
+const IDRE = /^[ \t]*screen\s+id\s+([0-9a-z]{4})\s*[:=]\s*(\d{1,2})[ \t]*$/gim;
+const SHOWRE = /^[ \t]*show\s+screen\s+ids\s*[:=]\s*(yes|on|true)[ \t]*$/im;
+let view = 0, stxtCur = '', assigns = [];
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let items = [];
@@ -196,12 +225,12 @@ async function load() {
       return;
     }
     items = rel.assets.filter(a => IMG.concat(VID).includes(ext(a.name)))
-      .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()))
+      .sort((a, b) => baseName(a.name).toLowerCase().localeCompare(baseName(b.name).toLowerCase()))
       .map(a => ({ name: a.name, url: a.browser_download_url, type: VID.includes(ext(a.name)) ? 'video' : 'image',
-                   secs: VID.includes(ext(a.name)) ? null : secsOf(a.name), size: a.size, updated: a.updated_at }));
+                   secs: VID.includes(ext(a.name)) ? null : secsOf(a.name), size: a.size, updated: a.updated_at, screens: screensOf(a.name) }));
     const last = [rel.published_at, ...rel.assets.map(a => a.updated_at)].filter(Boolean).sort().pop();
     $('status').innerHTML = res.limited ? `<span class="dot" style="background:#f59e0b"></span>Saved copy` : '<span class="dot"></span>Live';
-    $('count').textContent = items.length + (items.length === 1 ? ' file' : ' files');
+    
     $('updated').textContent = last ? ago(last) : '–';
     // Settings live in settings.txt (the TV app reads it first); the release notes are only a fallback
     let stxt = null;
@@ -210,6 +239,7 @@ async function load() {
     const om = ORE.exec(src);
     const ori = om ? om[1].toLowerCase() : 'landscape';
     current = { id: rel.id, body: rel.body || '', ori };
+stxtCur = stxt || ''; readScreens();
     const tm = TRE.exec(src);
     const turn = tm ? tm[1] : '0';
     document.querySelectorAll('.turn').forEach(b => b.classList.toggle('on', b.dataset.t === turn));
@@ -226,36 +256,53 @@ async function load() {
   }
 }
 
+function visible() { return view ? items.filter(it => !it.screens || it.screens.includes(view)) : items; }
 function render() {
-  if (!items.length) {
-    $('list').innerHTML = '<div class="empty" style="grid-column:1/-1">No photos or videos yet.<br>Tap <b>Add / remove photos &amp; videos</b> above to add your first ones.</div>';
-    $('loop').textContent = '–'; return;
-  }
-  $('list').innerHTML = items.map((it, i) => `
-    <div class="item">
-      <div class="thumb">
-        ${it.type === 'image' ? `<img src="${esc(it.url)}" loading="lazy" alt="">`
-          : `<video src="${esc(it.url)}#t=1" muted preload="metadata" data-i="${i}"></video>`}
-        <span class="num">${i + 1}</span>
-      </div>
-      <div class="meta">
-        <div class="name" title="${esc(it.name)}">${esc(it.name)}</div>
-        <div class="tags"><span class="tag">${it.type === 'image' ? '🖼 ' + it.secs + 's' : '🎬 <span data-d="' + i + '">video</span>'}</span>
-        <span class="tag">${(it.size / 1e6).toFixed(1)} MB</span></div>
-      </div>
-    </div>`).join('');
-  document.querySelectorAll('video[data-i]').forEach(v => v.addEventListener('loadedmetadata', () => {
-    const i = +v.dataset.i; items[i].secs = v.duration; const t = document.querySelector(`[data-d="${i}"]`); if (t) t.textContent = fmt(v.duration); total();
-  }));
-  total();
+const shown = visible();
+renderTabs();
+$('count').textContent = shown.length + (shown.length === 1 ? ' file' : ' files');
+if (!shown.length) {
+$('list').innerHTML = items.length
+? '<div class="empty" style="grid-column:1/-1">Nothing for Screen ' + view + ' yet.<br>Name a file <b>S' + view + '_something.mp4</b>, or leave out the S…_ prefix to play it on every screen.</div>'
+: '<div class="empty" style="grid-column:1/-1">No photos or videos yet.<br>Tap <b>Add / remove photos &amp; videos</b> above to add your first ones.</div>';
+$('loop').textContent = '–'; return;
 }
-function total() { $('loop').textContent = fmt(items.reduce((s, it) => s + (it.secs || 0), 0)); }
+$('list').innerHTML = shown.map((it, i) => `
+<div class="item">
+<div class="thumb">
+${it.type === 'image' ? `<img src="${esc(it.url)}" loading="lazy" alt="">`
+: `<video src="${esc(it.url)}#t=1" muted preload="metadata" data-i="${i}"></video>`}
+<span class="num">${i + 1}</span>
+</div>
+<div class="meta">
+<div class="name" title="${esc(it.name)}">${esc(it.name)}</div>
+<div class="tags"><span class="tag">${it.type === 'image' ? '🖼 ' + it.secs + 's' : '🎬 <span data-d="' + i + '">' + (it.secs ? fmt(it.secs) : 'video') + '</span>'}</span>
+<span class="tag">${(it.size / 1e6).toFixed(1)} MB</span>${it.screens ? '<span class="tag s">📺 Screen' + (it.screens.length > 1 ? 's ' : ' ') + it.screens.join(', ') + '</span>' : ''}</div>
+</div>
+</div>`).join('');
+document.querySelectorAll('video[data-i]').forEach(v => v.addEventListener('loadedmetadata', () => {
+const i = +v.dataset.i; shown[i].secs = v.duration; const t = document.querySelector(`[data-d="${i}"]`); if (t) t.textContent = fmt(v.duration); total();
+}));
+total();
+}
+function total() { $('loop').textContent = fmt(visible().reduce((s, it) => s + (it.secs || 0), 0)); }
+function renderTabs() {
+const nums = new Set(assigns.map(a => a.no));
+items.forEach(it => (it.screens || []).forEach(n => nums.add(n)));
+const list = [...nums].sort((a, b) => a - b);
+if (view && !list.includes(view)) view = 0;
+const t = $('tabs');
+if (!list.length) { t.style.display = 'none'; t.innerHTML = ''; return; }
+t.style.display = 'flex';
+t.innerHTML = [0, ...list].map(n => `<button data-v="${n}" class="${n === view ? 'on' : ''}">${n ? 'Screen ' + n : 'All files'}</button>`).join('');
+t.querySelectorAll('button').forEach(b => b.onclick = () => { view = +b.dataset.v; render(); });
+}
 
 // Preview: plays the same loop as the TVs
 let pIdx = -1, pTimer;
 function pNext() {
   clearTimeout(pTimer); if (!items.length) return;
-  pIdx = (pIdx + 1) % items.length; const it = items[pIdx]; const st = $('stage');
+  const pl = visible(); if (!pl.length) return; pIdx = (pIdx + 1) % pl.length; const it = pl[pIdx]; const st = $('stage');
   if (it.type === 'image') { const img = new Image(); img.src = it.url; img.onload = () => { st.replaceChildren(img); pTimer = setTimeout(pNext, it.secs * 1000); }; img.onerror = () => pTimer = setTimeout(pNext, 500); }
   else { const v = document.createElement('video'); v.src = it.url; v.autoplay = true; v.muted = true; v.playsInline = true; v.onended = pNext; v.onerror = () => pTimer = setTimeout(pNext, 500); st.replaceChildren(v); v.play().catch(() => {}); }
 }
@@ -328,7 +375,55 @@ async function setTurn(t) {
     toast('Saved: videos turned ' + t + '°. TVs update within about 5 minutes.');
   } catch (e) { toast(e.message, 6000); }
 }
-$('tokCancel').onclick = () => { $('modal').style.display = 'none'; pending = null; };
+$('tokCancel').onclick = () => { $('modal').style.display = 'none'; pending = null; pendingFn = null; };
+
+// ---------- Screens: "Screen ID 7F2A: 1" lines in settings.txt tell each TV which screen it is ----------
+let pendingFn = null;
+function readScreens() {
+assigns = []; IDRE.lastIndex = 0; let m;
+while ((m = IDRE.exec(stxtCur))) assigns.push({ id: m[1].toUpperCase(), no: +m[2] });
+const on = SHOWRE.test(stxtCur);
+$('scrShow').textContent = on ? 'Hide Screen IDs on the TVs' : 'Show Screen IDs on all TVs';
+$('scrShow').classList.toggle('primary', on);
+$('scrList').innerHTML = assigns.length
+? assigns.sort((a, b) => a.no - b.no || a.id.localeCompare(b.id)).map(a => `<span class="chip"><b>Screen ${a.no}</b> <span class="sub">ID ${esc(a.id)}</span><button title="Remove" data-rm="${esc(a.id)}">✕</button></span>`).join('')
+: '<span class="sub">No screens numbered yet. Every TV plays the same files.</span>';
+$('scrList').querySelectorAll('[data-rm]').forEach(b => b.onclick = () => changeScreens(t => setAssign(t, b.dataset.rm, 0), 'Removed ID ' + b.dataset.rm + '. That TV goes back to the every-screen files within about 5 minutes.'));
+}
+function setAssign(text, id, no) {
+text = text.split('\n').filter(l => { const m = /^[ \t]*screen\s+id\s+([0-9a-z]{4})\s*[:=]/i.exec(l); return !(m && m[1].toUpperCase() === id); }).join('\n');
+return no ? text.replace(/\s*$/, '\n') + 'Screen ID ' + id + ': ' + no + '\n' : text;
+}
+function setShow(text, on) {
+text = text.split('\n').filter(l => !/^[ \t]*show\s+screen\s+ids\s*[:=]/i.test(l)).join('\n');
+return on ? text.replace(/\s*$/, '\n') + 'Show screen IDs: yes\n' : text;
+}
+async function changeScreens(fn, msg) {
+if (!token()) { pendingFn = () => changeScreens(fn, msg); $('modal').style.display = 'flex'; $('tokInput').focus(); return; }
+try {
+const H = { Authorization: 'Bearer ' + token(), Accept: 'application/vnd.github+json' };
+const g = await fetch(`${API}/contents/settings.txt`, { cache: 'no-store', headers: H });
+if (g.status === 401) { try { localStorage.removeItem(TOK_KEY); } catch {} authNote(); throw new Error('The saved token was not accepted. Please connect again.'); }
+let sha = null, text = 'Orientation: ' + (current ? current.ori : 'landscape') + '\nVideo turn: 0\n\nTV screen settings for Steel Signage. Change them from the dashboard.\n';
+if (g.ok) { const j = await g.json(); sha = j.sha; text = b64d(j.content); }
+else if (g.status !== 404) throw new Error('GitHub error ' + g.status);
+text = fn(text);
+const put = { message: 'TV settings: screens', content: b64e(text) }; if (sha) put.sha = sha;
+const r = await fetch(`${API}/contents/settings.txt`, { method: 'PUT', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify(put) });
+if (r.status === 403 || r.status === 404) throw new Error('This token cannot edit steel-signage. Give it Contents: Read and write on that repo.');
+if (r.status === 409) throw new Error('Someone changed it at the same moment. Tap again.');
+if (!r.ok) throw new Error('GitHub error ' + r.status);
+stxtCur = text; readScreens(); render(); toast(msg, 5000);
+} catch (e) { toast(e.message, 6000); }
+}
+$('scrAdd').onclick = () => {
+const id = $('scrId').value.trim().toUpperCase(), no = +$('scrNo').value;
+if (!/^[0-9A-Z]{4}$/.test(id)) return toast('Type the 4-character Screen ID shown on the TV, like 7F2A');
+if (!(no >= 1 && no <= 20)) return toast('Pick a screen number from 1 to 20');
+changeScreens(t => setAssign(t, id, no), 'Saved: ID ' + id + ' is Screen ' + no + '. That TV switches within about 5 minutes.');
+$('scrId').value = ''; $('scrNo').value = '';
+};
+$('scrShow').onclick = () => { const on = !SHOWRE.test(stxtCur); changeScreens(t => setShow(t, on), on ? 'TVs will show their Screen ID within about 5 minutes.' : 'Screen IDs will disappear from the TVs within about 5 minutes.'); };
 $('tokSave').onclick = () => {
   const v = $('tokInput').value.trim();
   if (!/^(github_pat_|ghp_)/.test(v)) { toast('That does not look like a GitHub token (it starts with github_pat_)'); return; }
@@ -336,6 +431,7 @@ $('tokSave').onclick = () => {
   $('tokInput').value = ''; $('modal').style.display = 'none'; authNote();
   if (pending) { const o = pending; pending = null; setOrientation(o); }
   if (pendingTurn) { const t = pendingTurn; pendingTurn = null; setTurn(t); }
+if (pendingFn) { const f = pendingFn; pendingFn = null; f(); }
 };
 authNote();
 
